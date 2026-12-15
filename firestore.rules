@@ -1,0 +1,339 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 1: Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Reusable Hardened Helpers ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isAdmin() {
+      return isVerified() && (
+        request.auth.token.email == 'cinsight043@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isBoundedString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isBoundedStringList(arr, maxItems) {
+      return arr is list && arr.size() <= maxItems && (arr.size() == 0 || arr[0] is string);
+    }
+
+    function isBoundedList(arr, maxItems) {
+      return arr is list && arr.size() <= maxItems;
+    }
+
+    // --- Validation Blueprints ---
+    function isValidUserCreate(data, userId) {
+      return data.keys().hasAll(['userId', 'nama', 'email', 'role', 'createdAt']) &&
+        data.keys().hasOnly(['userId', 'nama', 'email', 'role', 'createdAt']) &&
+        isValidId(data.userId) &&
+        data.userId == userId &&
+        data.userId == request.auth.uid &&
+        isBoundedString(data.nama, 1, 120) &&
+        isBoundedString(data.email, 3, 160) &&
+        (data.role in ['guru', 'siswa'] || (data.role == 'admin' && isAdmin())) &&
+        data.createdAt == request.time;
+    }
+
+    function isValidUserUpdate(data, userId) {
+      return data.keys().hasAll(['userId', 'nama', 'email', 'role', 'createdAt']) &&
+        data.keys().hasOnly(['userId', 'nama', 'email', 'role', 'createdAt']) &&
+        isValidId(data.userId) &&
+        data.userId == userId &&
+        isBoundedString(data.nama, 1, 120) &&
+        isBoundedString(data.email, 3, 160) &&
+        data.role in ['guru', 'siswa', 'admin'] &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidAdminRecord(data, userId) {
+      return data.keys().hasAll(['userId', 'email', 'createdAt']) &&
+        data.keys().hasOnly(['userId', 'email', 'createdAt']) &&
+        isValidId(data.userId) &&
+        data.userId == userId &&
+        isBoundedString(data.email, 3, 160) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidBook(data, bookId) {
+      return data.keys().hasAll(['bookId', 'userId', 'title', 'subject', 'grade', 'fileUrl', 'totalPages', 'analysisStatus', 'createdAt']) &&
+        data.keys().hasOnly(['bookId', 'userId', 'title', 'subject', 'grade', 'phase', 'fileName', 'fileSize', 'fileUrl', 'totalPages', 'analysisStatus', 'tableOfContents', 'createdAt', 'updatedAt']) &&
+        isValidId(data.bookId) &&
+        data.bookId == bookId &&
+        isValidId(data.userId) &&
+        (data.userId == request.auth.uid || isAdmin()) &&
+        isBoundedString(data.title, 1, 240) &&
+        isBoundedString(data.subject, 1, 120) &&
+        isBoundedString(data.grade, 1, 80) &&
+        (!('phase' in data) || isBoundedString(data.phase, 0, 80)) &&
+        (!('fileName' in data) || isBoundedString(data.fileName, 1, 240)) &&
+        (!('fileSize' in data) || (data.fileSize is number && data.fileSize >= 0 && data.fileSize <= 104857600)) &&
+        isBoundedString(data.fileUrl, 0, 500) &&
+        data.totalPages is number && data.totalPages >= 1 && data.totalPages <= 2000 &&
+        data.analysisStatus in ['analyzing', 'completed', 'failed'] &&
+        (!('tableOfContents' in data) || isBoundedStringList(data.tableOfContents, 100)) &&
+        data.createdAt is timestamp &&
+        (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
+    function isValidChapter(data, chapterId) {
+      return data.keys().hasAll(['chapterId', 'bookId', 'userId', 'title', 'summary', 'learningObjectives', 'sourcePages', 'createdAt']) &&
+        data.keys().hasOnly(['chapterId', 'bookId', 'userId', 'chapterNumber', 'title', 'summary', 'learningObjectives', 'subchapters', 'keyConcepts', 'exampleProblems', 'practiceExercises', 'tablesAndIllustrations', 'sourcePages', 'createdAt']) &&
+        isValidId(data.chapterId) &&
+        data.chapterId == chapterId &&
+        isValidId(data.bookId) &&
+        isValidId(data.userId) &&
+        (data.userId == request.auth.uid || isAdmin()) &&
+        (!('chapterNumber' in data) || (data.chapterNumber is number && data.chapterNumber >= 0 && data.chapterNumber <= 200)) &&
+        isBoundedString(data.title, 1, 240) &&
+        isBoundedString(data.summary, 1, 6000) &&
+        isBoundedStringList(data.learningObjectives, 30) &&
+        (!('subchapters' in data) || isBoundedList(data.subchapters, 40)) &&
+        (!('keyConcepts' in data) || isBoundedList(data.keyConcepts, 40)) &&
+        (!('exampleProblems' in data) || isBoundedList(data.exampleProblems, 30)) &&
+        (!('practiceExercises' in data) || isBoundedList(data.practiceExercises, 40)) &&
+        (!('tablesAndIllustrations' in data) || isBoundedList(data.tablesAndIllustrations, 30)) &&
+        isBoundedString(data.sourcePages, 1, 120) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidLearningMedia(data, mediaId) {
+      return data.keys().hasAll(['mediaId', 'bookId', 'chapterId', 'userId', 'mediaType', 'title', 'content', 'sourceReferences', 'createdAt']) &&
+        data.keys().hasOnly(['mediaId', 'bookId', 'chapterId', 'userId', 'mediaType', 'title', 'content', 'sourceReferences', 'isShared', 'createdAt', 'updatedAt']) &&
+        isValidId(data.mediaId) &&
+        data.mediaId == mediaId &&
+        isValidId(data.bookId) &&
+        isValidId(data.chapterId) &&
+        isValidId(data.userId) &&
+        (data.userId == request.auth.uid || isAdmin()) &&
+        data.mediaType in ['materi', 'presentasi', 'infografis', 'kuis', 'flashcard', 'peta_konsep', 'lkpd', 'permainan', 'rpp', 'atp', 'prota', 'prosem', 'analisis_cp', 'tujuan_pembelajaran', 'visual'] &&
+        isBoundedString(data.title, 1, 240) &&
+        data.content is map &&
+        isBoundedStringList(data.sourceReferences, 50) &&
+        (!('isShared' in data) || data.isShared is bool) &&
+        data.createdAt is timestamp &&
+        (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
+    function isValidQuiz(data, quizId) {
+      return data.keys().hasAll(['quizId', 'bookId', 'chapterId', 'userId', 'title', 'questions', 'answerKeys', 'explanations', 'createdAt']) &&
+        data.keys().hasOnly(['quizId', 'bookId', 'chapterId', 'userId', 'title', 'difficulty', 'cognitiveLevel', 'questions', 'answerKeys', 'explanations', 'sourceReferences', 'createdAt']) &&
+        isValidId(data.quizId) &&
+        data.quizId == quizId &&
+        isValidId(data.bookId) &&
+        isValidId(data.chapterId) &&
+        isValidId(data.userId) &&
+        (data.userId == request.auth.uid || isAdmin()) &&
+        isBoundedString(data.title, 1, 240) &&
+        (!('difficulty' in data) || data.difficulty in ['mudah', 'sedang', 'sulit', 'hots']) &&
+        (!('cognitiveLevel' in data) || isBoundedString(data.cognitiveLevel, 1, 80)) &&
+        isBoundedList(data.questions, 50) &&
+        isBoundedList(data.answerKeys, 50) &&
+        isBoundedList(data.explanations, 50) &&
+        (!('sourceReferences' in data) || isBoundedStringList(data.sourceReferences, 50)) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidStudentResult(data, resultId) {
+      return data.keys().hasAll(['resultId', 'userId', 'quizId', 'score', 'completedAt']) &&
+        data.keys().hasOnly(['resultId', 'userId', 'studentName', 'quizId', 'bookId', 'chapterId', 'score', 'totalQuestions', 'correctAnswers', 'completedAt']) &&
+        isValidId(data.resultId) &&
+        data.resultId == resultId &&
+        isValidId(data.userId) &&
+        (data.userId == request.auth.uid || isAdmin()) &&
+        (!('studentName' in data) || isBoundedString(data.studentName, 1, 120)) &&
+        isValidId(data.quizId) &&
+        (!('bookId' in data) || isValidId(data.bookId)) &&
+        (!('chapterId' in data) || isValidId(data.chapterId)) &&
+        data.score is number && data.score >= 0 && data.score <= 100 &&
+        (!('totalQuestions' in data) || (data.totalQuestions is number && data.totalQuestions >= 1 && data.totalQuestions <= 100)) &&
+        (!('correctAnswers' in data) || (data.correctAnswers is number && data.correctAnswers >= 0 && data.correctAnswers <= 100)) &&
+        data.completedAt is timestamp;
+    }
+
+    function isValidAppConfig(data, configId) {
+      return data.keys().hasAll(['configId', 'maxPdfSizeMb', 'subjectCategories', 'updatedAt']) &&
+        data.keys().hasOnly(['configId', 'maxPdfSizeMb', 'subjectCategories', 'updatedAt']) &&
+        isValidId(data.configId) &&
+        data.configId == configId &&
+        data.maxPdfSizeMb is number && data.maxPdfSizeMb >= 1 && data.maxPdfSizeMb <= 50 &&
+        isBoundedStringList(data.subjectCategories, 50) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidActivityLog(data, logId) {
+      return data.keys().hasAll(['logId', 'userId', 'action', 'targetTitle', 'createdAt']) &&
+        data.keys().hasOnly(['logId', 'userId', 'action', 'targetTitle', 'createdAt']) &&
+        isValidId(data.logId) &&
+        data.logId == logId &&
+        isValidId(data.userId) &&
+        data.userId == request.auth.uid &&
+        isBoundedString(data.action, 1, 120) &&
+        isBoundedString(data.targetTitle, 1, 240) &&
+        data.createdAt is timestamp;
+    }
+
+    function ownsParentBook(bookId) {
+      return exists(/databases/$(database)/documents/books/$(bookId)) &&
+        get(/databases/$(database)/documents/books/$(bookId)).data.userId == request.auth.uid;
+    }
+
+    // --- Collection Rules ---
+
+    // 1. Users (PII isolated to Owner or Admin)
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if isVerified() && isValidId(userId) && isValidUserCreate(incoming(), userId);
+      allow update: if isVerified() && isValidId(userId) && isValidUserUpdate(incoming(), userId) && (
+        (isAdmin() && incoming().userId == existing().userId && incoming().createdAt == existing().createdAt) ||
+        (isOwner(userId) &&
+          incoming().userId == existing().userId &&
+          incoming().role == existing().role &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['nama', 'email']))
+      );
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    // 2. Admins
+    match /admins/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isAdmin() && isValidId(userId) && isValidAdminRecord(incoming(), userId) && incoming().createdAt == request.time;
+      allow update: if isAdmin() && isValidId(userId) && isValidAdminRecord(incoming(), userId) && incoming().createdAt == existing().createdAt && incoming().diff(existing()).affectedKeys().hasOnly(['email']);
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    // 3. Books
+    match /books/{bookId} {
+      allow get: if isSignedIn() && isValidId(bookId) && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if isVerified() && isValidId(bookId) && isValidBook(incoming(), bookId) && incoming().userId == request.auth.uid && incoming().createdAt == request.time;
+      allow update: if isVerified() && isValidId(bookId) && isValidBook(incoming(), bookId) && (
+        (isAdmin() && incoming().userId == existing().userId && incoming().bookId == existing().bookId && incoming().createdAt == existing().createdAt) ||
+        (existing().userId == request.auth.uid &&
+          incoming().userId == existing().userId &&
+          incoming().bookId == existing().bookId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (existing().analysisStatus != 'completed' || incoming().analysisStatus == 'completed') &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'subject', 'grade', 'phase', 'analysisStatus', 'tableOfContents', 'updatedAt']))
+      );
+      allow delete: if isVerified() && isValidId(bookId) && (existing().userId == request.auth.uid || isAdmin());
+    }
+
+    // 4. Chapters (Master Gate checks parent Book ownership)
+    match /chapters/{chapterId} {
+      allow get: if isSignedIn() && isValidId(chapterId) && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if isVerified() && isValidId(chapterId) && isValidChapter(incoming(), chapterId) && incoming().userId == request.auth.uid && incoming().createdAt == request.time && ownsParentBook(incoming().bookId);
+      allow update: if isVerified() && isValidId(chapterId) && isValidChapter(incoming(), chapterId) && (
+        (isAdmin() && incoming().userId == existing().userId && incoming().bookId == existing().bookId && incoming().chapterId == existing().chapterId && incoming().createdAt == existing().createdAt) ||
+        (existing().userId == request.auth.uid &&
+          incoming().userId == existing().userId &&
+          incoming().bookId == existing().bookId &&
+          incoming().chapterId == existing().chapterId &&
+          incoming().createdAt == existing().createdAt &&
+          ownsParentBook(existing().bookId) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'summary', 'learningObjectives', 'subchapters', 'keyConcepts', 'exampleProblems', 'practiceExercises', 'tablesAndIllustrations', 'sourcePages']))
+      );
+      allow delete: if isVerified() && isValidId(chapterId) && (existing().userId == request.auth.uid || isAdmin());
+    }
+
+    // 5. Learning Media (Master Gate checks parent Book ownership)
+    match /learning_media/{mediaId} {
+      allow get: if isSignedIn() && isValidId(mediaId) && (existing().userId == request.auth.uid || existing().isShared == true || isAdmin());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if isVerified() && isValidId(mediaId) && isValidLearningMedia(incoming(), mediaId) && incoming().userId == request.auth.uid && incoming().createdAt == request.time && ownsParentBook(incoming().bookId);
+      allow update: if isVerified() && isValidId(mediaId) && isValidLearningMedia(incoming(), mediaId) && (
+        (isAdmin() && incoming().userId == existing().userId && incoming().bookId == existing().bookId && incoming().chapterId == existing().chapterId && incoming().mediaId == existing().mediaId && incoming().createdAt == existing().createdAt) ||
+        (existing().userId == request.auth.uid &&
+          incoming().userId == existing().userId &&
+          incoming().bookId == existing().bookId &&
+          incoming().chapterId == existing().chapterId &&
+          incoming().mediaId == existing().mediaId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          ownsParentBook(existing().bookId) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'content', 'sourceReferences', 'isShared', 'updatedAt']))
+      );
+      allow delete: if isVerified() && isValidId(mediaId) && (existing().userId == request.auth.uid || isAdmin());
+    }
+
+    // 6. Quizzes
+    match /quizzes/{quizId} {
+      allow get: if isSignedIn() && isValidId(quizId) && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if isVerified() && isValidId(quizId) && isValidQuiz(incoming(), quizId) && incoming().userId == request.auth.uid && incoming().createdAt == request.time && ownsParentBook(incoming().bookId);
+      allow update: if isVerified() && isValidId(quizId) && isValidQuiz(incoming(), quizId) && (
+        (isAdmin() && incoming().userId == existing().userId && incoming().bookId == existing().bookId && incoming().chapterId == existing().chapterId && incoming().quizId == existing().quizId && incoming().createdAt == existing().createdAt) ||
+        (existing().userId == request.auth.uid &&
+          incoming().userId == existing().userId &&
+          incoming().bookId == existing().bookId &&
+          incoming().chapterId == existing().chapterId &&
+          incoming().quizId == existing().quizId &&
+          incoming().createdAt == existing().createdAt &&
+          ownsParentBook(existing().bookId) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'difficulty', 'cognitiveLevel', 'questions', 'answerKeys', 'explanations', 'sourceReferences']))
+      );
+      allow delete: if isVerified() && isValidId(quizId) && (existing().userId == request.auth.uid || isAdmin());
+    }
+
+    // 7. Student Results
+    match /student_results/{resultId} {
+      allow get: if isSignedIn() && isValidId(resultId) && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if isVerified() && isValidId(resultId) && isValidStudentResult(incoming(), resultId) && incoming().userId == request.auth.uid && incoming().completedAt == request.time;
+      allow update: if isAdmin() && isValidId(resultId) && isValidStudentResult(incoming(), resultId) && incoming().userId == existing().userId && incoming().completedAt == existing().completedAt && incoming().diff(existing()).affectedKeys().hasOnly(['score', 'correctAnswers']);
+      allow delete: if isVerified() && isValidId(resultId) && (existing().userId == request.auth.uid || isAdmin());
+    }
+
+    // 8. App Config (Admin-managed settings)
+    match /app_config/{configId} {
+      allow get: if isSignedIn() && isValidId(configId);
+      allow list: if isAdmin();
+      allow create: if isAdmin() && isValidId(configId) && isValidAppConfig(incoming(), configId) && incoming().updatedAt == request.time;
+      allow update: if isAdmin() && isValidId(configId) && isValidAppConfig(incoming(), configId) && incoming().updatedAt == request.time && incoming().diff(existing()).affectedKeys().hasOnly(['maxPdfSizeMb', 'subjectCategories', 'updatedAt']);
+      allow delete: if isAdmin() && isValidId(configId);
+    }
+
+    // 9. Activity Logs
+    match /activity_logs/{logId} {
+      allow get: if isSignedIn() && isValidId(logId) && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if isVerified() && isValidId(logId) && isValidActivityLog(incoming(), logId) && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isVerified() && isValidId(logId) && (existing().userId == request.auth.uid || isAdmin());
+    }
+  }
+}

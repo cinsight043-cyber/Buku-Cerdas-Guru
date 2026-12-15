@@ -1,0 +1,6 @@
+{
+  "name": "BUKUCERDAS AI",
+  "description": "Satu Buku, Beragam Media Pembelajaran — Platform AI untuk mengubah buku pelajaran PDF menjadi media pembelajaran digital interaktif.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
