@@ -1,0 +1,26 @@
+# Konfigurasi Firebase App Hosting untuk BUKUCERDAS AI (React + Express + Gemini AI)
+# Dokumentasi: https://firebase.google.com/docs/app-hosting/configure
+
+runConfig:
+  cpu: 1
+  memoryMiB: 1024
+  minInstances: 0
+  maxInstances: 10
+  concurrency: 80
+
+scripts:
+  buildCommand: npm run build
+  runCommand: npm run start
+
+env:
+  - variable: NODE_ENV
+    value: production
+    availability:
+      - RUNTIME
+
+  # Setelah membuat secret GEMINI_API_KEY di Firebase App Hosting / Secret Manager,
+  # hapus tanda '#' pada 4 baris di bawah ini lalu sinkronkan kembali ke GitHub:
+  # - variable: GEMINI_API_KEY
+  #   secret: GEMINI_API_KEY
+  #   availability:
+  #     - RUNTIME
